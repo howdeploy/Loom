@@ -1,4 +1,4 @@
-name: Measure the largest Loom screens with the Telegram host
+name: Compare compiler checks on Telegram's application screens
 
 on:
   push:
@@ -12,7 +12,7 @@ jobs:
   compare:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 110
     env:
       BASE: 2271580b5cf89880bc4ae4d2b93dc3f137923345
       PRODUCT: a08f8b2ee4858049379e7bf1e272c64e85ae9d89
@@ -27,14 +27,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 42ed7c9fa062ca8c2cf081e2a9b866483bfe0be3
+          ref: 678eaa89d08e7674ffbf65ad8c1abd24c9747137
           path: telegram
           persist-credentials: false
           sparse-checkout: |
-            packages/BoundedInflate
-            packages/PlatformServices
-            packages/Strings
-            packages/LoomTelegram
+            packages
+            Telegram-Mac/en.lproj
+            tools/loom
       - name: Assemble the two unmodified release sources and the same Telegram host
         run: |
           set -euo pipefail
@@ -67,39 +66,50 @@ jobs:
           cd "$RUNNER_TEMP/head/Hosted"
           swift build -c release -j 4 --product host-loomc 2>&1 | tee "$RUNNER_TEMP/head.log" | tail -30
           echo "HEAD_CLI=$(swift build -c release --show-bin-path)/host-loomc" >> "$GITHUB_ENV"
-      - name: Compare the bytecode and diagnostics of the four Telegram screens
+      - name: Check Telegram's own screens and sidecars using both CLIs
         run: |
           set -euo pipefail
-          cd engine
-          for name in chatlist.list peer.info.page settings.root chat.history.list.drawn; do
-            file="Devkit/desktop/fixtures/$name.loom"
+          cd telegram
+          git ls-files 'packages/*/Sources/*/Loom/*.loom' | wc -l
+          for version in base head; do
+            cli=$BASE_CLI
+            if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
+            rc=0
+            "$cli" check --repo "$PWD" --json > "$RUNNER_TEMP/$version.all" || rc=$?
+            test "$rc" -le 1
+            jq -c '{files,checked,nodes,ok,summary:(.issues|group_by(.severity)|map([.[0].severity,length])),movement:[.issues[] | select(.message|contains("Animating opposite margins"))],errors:([.issues[] | select(.severity=="error")][:5])}' "$RUNNER_TEMP/$version.all"
+            jq -e '.files > 1500 and .checked > 1500 and .nodes > 10000' "$RUNNER_TEMP/$version.all"
+            sha256sum "$RUNNER_TEMP/$version.all"
+          done
+          cmp "$RUNNER_TEMP/base.all" "$RUNNER_TEMP/head.all"
+      - name: Compare the ordinary bytecode and check diagnostics of four application screens
+        if: always() && !cancelled() && env.HEAD_CLI != ''
+        run: |
+          set -euo pipefail
+          cd telegram
+          for file in packages/{ChatUI/Sources/ChatUI/Loom/chat.screen,ChatListUI/Sources/ChatListUI/Loom/chatlist.list,PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.page,SettingsUI/Sources/SettingsUI/Loom/settings.root}.loom; do
             echo "$file"
             for version in base head; do
               cli=$BASE_CLI
               if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
               "$cli" "$file" --host-prelude -o "$RUNNER_TEMP/$version.loomb"
-              "$cli" check "$file" --json | tee "$RUNNER_TEMP/$version.json" | jq -c '{ok,checked,files,nodes,errors:[.issues[]|select(.severity=="error")]}'
+              "$cli" check --repo "$PWD" "$file" --json | tee "$RUNNER_TEMP/$version.json" | jq -c '{ok,checked,files,nodes,errors:[.issues[]|select(.severity=="error")]}'
             done
             cmp "$RUNNER_TEMP/base.loomb" "$RUNNER_TEMP/head.loomb"
             cmp "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"
           done
-      - name: Measure Release compile and check with the submitted benchmark
+      - name: Measure a large real chat screen with the same instruction counter
         if: always() && !cancelled() && env.HEAD_CLI != ''
         run: |
           set -euo pipefail
-          cd engine
-          python3 -B scripts/check-instructions.py "$BASE_CLI" "$HEAD_CLI"
-      - name: Check all desktop fixtures with Telegram and compare the reports
-        if: always() && !cancelled() && env.HEAD_CLI != ''
-        run: |
-          set -euo pipefail
-          cd engine
-          for version in base head; do
-            cli=$BASE_CLI
-            if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
-            rc=0
-            "$cli" check Devkit/desktop/fixtures --json > "$RUNNER_TEMP/$version.all" || rc=$?
-            test "$rc" -le 1
-            jq -c '{files,checked,nodes,summary:(.issues|group_by(.severity)|map([.[0].severity,length])),movement:[.issues[] | select(.message|contains("Animating opposite margins"))]}' "$RUNNER_TEMP/$version.all"
-          done
-          diff -u "$RUNNER_TEMP/base.all" "$RUNNER_TEMP/head.all" | cut -c1-180
+          cd telegram
+          python3 -B - <<'PY'
+          import os, runpy
+          from pathlib import Path
+          bench = runpy.run_path("../engine/scripts/check-instructions.py")
+          file = Path("packages/ChatUI/Sources/ChatUI/Loom/chat.screen.loom").resolve()
+          temp = Path(os.environ["RUNNER_TEMP"])
+          for label, args in (("chat.screen compile", [file, "--host-prelude", "-o", temp / "screen.loomb"]), ("chat.screen check", ["check", file, "--repo", Path.cwd()])):
+              counts = [bench["instructions"]([os.environ[key + "_CLI"], *args], temp / "instructions") for key in ("BASE", "HEAD")]
+              bench["compare"](label, *counts)
+          PY
