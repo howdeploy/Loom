@@ -63,6 +63,8 @@ final class PortableCheckTests: XCTestCase {
             List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: -shift).offset(y: 2).animation()
             List { for row in rows key row { Text(row) } }.margin(bottom: 20).offset(y: shift).animation()
             List { for row in rows key row { Text(row) } }.margin(leading: on ? 20 : 0, trailing: on ? 0 : 10).animation()
+            List { for row in rows key row { Text(row) } }.margin(top: on ? "8" : "0", bottom: on ? "0" : "8").animation()
+            List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: -shift).margin(bottom: 12).animation()
             Text("Hello").margin(leading: shift, trailing: -shift).animation()
         }
         """, in: folder)

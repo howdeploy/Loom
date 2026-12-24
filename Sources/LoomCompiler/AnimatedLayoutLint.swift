@@ -3,14 +3,16 @@ import LoomCore
 extension Codegen {
     mutating func lintAnimatedLayout(_ node: Node, modifiers: ArraySlice<Modifier>, scope: Scope) {
         guard modifiers.count >= 2,
+              let index = modifiers.firstIndex(where: { $0.name == "margin" }), modifiers[index].args.count == 2,
               case let .constant(curve)? = node.prop(.animation), LoomCurve.parse(curve).0 > 0,
-              let margin = modifiers.first(where: { $0.name == "margin" }), margin.args.count == 2,
+              !modifiers[(index + 1)...].contains(where: { $0.name == "margin" }),
               node.prop(.geometryBinding) == nil, node.prop(.sticky) == nil,
               node.children.contains(where: { child in
                   let kind = nodes[Int(child)].kind
                   return kind == .forEach || kind == .list || kind == .hlist
               }) else { return }
 
+        let margin = modifiers[index]
         func side(_ key: PropKey) -> ExprAST? {
             guard case .expr? = node.prop(key) else { return nil }
             for argument in margin.args {
@@ -27,13 +29,20 @@ extension Codegen {
     }
 
     private static func marginShift(_ start: ExprAST, _ end: ExprAST) -> String? {
+        func number(_ value: Value) -> Bool {
+            switch value {
+            case .int: return true
+            case let .double(n): return n.isFinite
+            default: return false
+            }
+        }
         switch (start, end) {
         case let (.ident(name, _), .unary(.neg, .ident(other, _))) where name == other:
             return name
-        case let (.ident(name, _), .binary(.sub, .literal(total), .ident(other, _))) where name == other && total.asFiniteDouble != nil:
+        case let (.ident(name, _), .binary(.sub, .literal(total), .ident(other, _))) where name == other && number(total):
             return name
         case let (.ternary(.ident(flag, _), .literal(a), .literal(b)), .ternary(.ident(other, _), .literal(c), .literal(d)))
-            where flag == other && a == d && b == c && a.asFiniteDouble != nil && b.asFiniteDouble != nil && a != b:
+            where flag == other && a == d && b == c && number(a) && number(b) && a.asDouble != b.asDouble:
             return "\(flag) ? \(a.text) : \(b.text)"
         default:
             return nil
