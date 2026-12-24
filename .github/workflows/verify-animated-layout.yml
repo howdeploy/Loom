@@ -1,4 +1,4 @@
-name: Measure Loom compiler diagnostics
+name: Check Loom row movement on Linux
 
 on:
   push:
@@ -9,52 +9,49 @@ permissions:
   contents: read
 
 jobs:
-  baseline:
+  compiler:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       BASE: 2271580b5cf89880bc4ae4d2b93dc3f137923345
+      PRODUCT: 8004a88215f11e6be86d861139da8dced03e713c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 4
+          fetch-depth: 12
           persist-credentials: false
-      - name: Identify the upstream compiler and install the instruction counter
+      - name: Check the candidate and the upstream rules
         run: |
           set -euo pipefail
-          git diff --exit-code "$BASE" HEAD -- Sources Tests Package.swift
-          git show -s --format='%H %s' "$BASE"
           swift --version
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends valgrind
-      - name: Build the original compiler in Release
+          git diff --exit-code "$PRODUCT" HEAD -- Sources Tests Package.swift
+          git diff --check "$BASE" "$PRODUCT"
+          git diff --stat "$BASE" "$PRODUCT"
+          scripts/unsafe-diff.sh "$BASE" "$PRODUCT"
+      - name: Run the compiler and editor regressions
         run: |
           set -euo pipefail
-          swift build -c release --product loomc -j 4 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -30
-      - name: Find standalone documents and measure the unmodified CLI
+          swift test -j 4 --filter 'PortableCheckTests|LoomUIPortableTests.CompilationTests|DocsExampleTests' 2>&1 | tee "$RUNNER_TEMP/targeted.log" | tail -65
+          grep -E 'testAnimatedRowMovementIsOnlyAWarningInCheck|testOnlyTheEditorChecksForAnimatedLayout|testAnimatedLayoutKeepsResizing|testAnimatedRowWarningUses' "$RUNNER_TEMP/targeted.log"
+      - name: Run the whole package
+        if: always() && !cancelled()
         run: |
           set -euo pipefail
-          bin=$(swift build -c release --show-bin-path)/loomc
-          git ls-files -z '*.loom' | xargs -0 stat -c '%s %n' | sort -nr > "$RUNNER_TEMP/screens"
-          count=0
-          while read -r bytes file; do
-            if "$bin" "$file" -o "$RUNNER_TEMP/document.loomb" > "$RUNNER_TEMP/compile.log" 2>&1 && "$bin" check "$file" > "$RUNNER_TEMP/check.log" 2>&1; then
-              echo "OK $bytes $file"
-              echo "$file" >> "$RUNNER_TEMP/inputs"
-              count=$((count + 1))
-              if [ "$count" = 6 ]; then break; fi
-            else
-              head -c 155 "$RUNNER_TEMP/compile.log" || true
-              echo
+          swift test --skip-build -j 4 2>&1 | tee "$RUNNER_TEMP/full.log" | tail -25 || { grep -E 'error:| failed |Fatal error|signal [0-9]+' "$RUNNER_TEMP/full.log" | tail -40; exit 1; }
+      - name: Inspect repo documents
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          bin=$(swift build --show-bin-path)/loomc
+          test -x "$bin"
+          for dir in Tests/Fixtures Sources/LoomCompiler/Docs Sources/LoomGalleryDemos/Resources Benchmarks/LoomLayoutBench/Scenes Devkit/desktop/fixtures; do
+            echo "$dir"
+            rc=0
+            "$bin" check "$dir" --json >"$RUNNER_TEMP/documents.json" || rc=$?
+            if ! jq -c '{checked, files, warnings, errors, found:[.issues[]? | select(.message | contains("Animating opposite margins"))]}' "$RUNNER_TEMP/documents.json"; then
+              head -c 350 "$RUNNER_TEMP/documents.json"
+              exit 1
             fi
-          done < "$RUNNER_TEMP/screens"
-          test "$count" -ge 3
-          while read -r file; do
-            for mode in compile check; do
-              args=(check "$file")
-              if [ "$mode" = compile ]; then args=("$file" -o "$RUNNER_TEMP/doc.loomb"); fi
-              valgrind --tool=callgrind --log-file="$RUNNER_TEMP/val.log" --callgrind-out-file="$RUNNER_TEMP/count" "$bin" "${args[@]}" || { tail -30 "$RUNNER_TEMP/val.log"; exit 1; }
-              echo "$mode $file $(grep '^summary:' "$RUNNER_TEMP/count")"
-            done
-          done < "$RUNNER_TEMP/inputs"
+            test "$rc" -le 1
+          done

@@ -24,6 +24,71 @@ final class PortableCheckTests: XCTestCase {
         return try XCTUnwrap(object as? [String: Any])
     }
 
+    func testAnimatedRowMovementIsOnlyAWarningInCheck() throws {
+        let folder = try makeDirectory()
+        let file = try write("rows.loom", """
+        state shift = 0
+        state rows = []
+        ScrollView {
+            List { for row in rows key row { Text(row) } }
+                .margin(top: shift, bottom: -shift)
+                .animation(duration: 0.25)
+        }
+        """, in: folder)
+        let report = try LoomPortableCheck.check(path: file, root: nil, currentDirectory: folder)
+        XCTAssertEqual(report.errors, 0, report.message)
+        XCTAssertEqual(report.warnings, 1, report.message)
+        let warning = try XCTUnwrap(report.issues.first)
+        XCTAssertEqual(warning.line, 5)
+        XCTAssertEqual(warning.column, 10)
+        XCTAssertTrue(warning.message.contains(".offset(y: shift)"), warning.message)
+
+        let compile = LoomPortableCommandLine.run(["loomc", "rows.loom"], currentDirectory: folder)
+        XCTAssertEqual(compile.exitCode, 0, compile.stderr)
+        XCTAssertEqual(compile.stderr, "")
+    }
+
+    func testAnimatedLayoutKeepsResizingAndOtherMotionQuiet() throws {
+        let folder = try makeDirectory()
+        let file = try write("rows.loom", """
+        state shift = 0
+        state on = false
+        state rows = []
+        state box = nil
+        VStack {
+            List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: shift).animation()
+            List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: -shift)
+            List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: -shift).animation(0)
+            List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: -shift).geometry($box).animation()
+            List { for row in rows key row { Text(row) } }.margin(top: shift, bottom: -shift).offset(y: 2).animation()
+            List { for row in rows key row { Text(row) } }.margin(bottom: 20).offset(y: shift).animation()
+            List { for row in rows key row { Text(row) } }.margin(leading: on ? 20 : 0, trailing: on ? 0 : 10).animation()
+            Text("Hello").margin(leading: shift, trailing: -shift).animation()
+        }
+        """, in: folder)
+        let report = try LoomPortableCheck.check(path: file, root: nil, currentDirectory: folder)
+        XCTAssertTrue(report.issues.isEmpty, report.message)
+    }
+
+    func testAnimatedRowWarningUsesTheDefinitionOnce() throws {
+        let folder = try makeDirectory()
+        let file = try write("rows.loom", """
+        state on = false
+        state rows = []
+        component Rows() {
+            HList { for row in rows key row { Text(row) } }
+                .animation(.spring).margin(trailing: on ? 0 : 20, leading: on ? 20 : 0)
+        }
+        VStack { Rows(); Rows() }
+        """, in: folder)
+        let report = try LoomPortableCheck.check(path: file, root: nil, currentDirectory: folder)
+        XCTAssertEqual(report.errors, 0, report.message)
+        XCTAssertEqual(report.warnings, 1, report.message)
+        let warning = try XCTUnwrap(report.issues.first)
+        XCTAssertEqual(warning.line, 5)
+        XCTAssertTrue(warning.message.contains(".offset(x: on ? 20 : 0)"), warning.message)
+    }
+
     func testCheckScaffoldedScreenAndJSONOutput() throws {
         let folder = try makeDirectory()
         let created = LoomPortableCommandLine.run(["loomc", "new", "screen", "demo.card"], currentDirectory: folder)
