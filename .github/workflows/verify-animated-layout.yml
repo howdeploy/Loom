@@ -1,4 +1,4 @@
-name: Compare compiler checks on Telegram's application screens
+name: Recheck compiler overhead with equal output paths and reversed build order
 
 on:
   push:
@@ -9,107 +9,79 @@ permissions:
   contents: read
 
 jobs:
-  compare:
+  release:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 65
     env:
       BASE: 2271580b5cf89880bc4ae4d2b93dc3f137923345
       PRODUCT: a08f8b2ee4858049379e7bf1e272c64e85ae9d89
       SWIFT_DETERMINISTIC_HASHING: 1
-      LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 40
           persist-credentials: false
-          path: engine
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: TelegramMessenger/telegram-macos
-          ref: 678eaa89d08e7674ffbf65ad8c1abd24c9747137
-          path: telegram
-          persist-credentials: false
-          sparse-checkout: |
-            packages
-            Telegram-Mac/en.lproj
-            tools/loom
-      - name: Assemble the two unmodified release sources and the same Telegram host
+      - name: Set up the same compiler and counter for both commits
         run: |
           set -euo pipefail
           swift --version
-          git -C engine diff --exit-code "$PRODUCT" HEAD -- Sources Tests scripts CONTRIBUTING.md Package.swift
-          git -C telegram rev-parse HEAD
-          for version in base head; do
-            sha=$BASE
-            if [[ $version == head ]]; then sha=$PRODUCT; fi
-            dir="$RUNNER_TEMP/$version"
-            mkdir -p "$dir"
-            git -C engine worktree add --detach "$dir/Loom" "$sha"
-            cp -R engine/.github/host-check "$dir/Hosted"
-            for package in BoundedInflate PlatformServices Strings LoomTelegram; do
-              cp -R "telegram/packages/$package" "$dir/$package"
-            done
-          done
+          git diff --exit-code "$PRODUCT" HEAD -- Sources Tests scripts Package.swift
+          git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/after" "$PRODUCT"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends valgrind
           valgrind --version
-      - name: Build the original portable CLI with LoomHostProfile.telegram
+      - name: Build both unmodified Release CLIs
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/base/Hosted"
-          swift build -c release -j 4 --product host-loomc 2>&1 | tee "$RUNNER_TEMP/base.log" | tail -30
-          echo "BASE_CLI=$(swift build -c release --show-bin-path)/host-loomc" >> "$GITHUB_ENV"
-      - name: Build the candidate portable CLI with LoomHostProfile.telegram
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/head/Hosted"
-          swift build -c release -j 4 --product host-loomc 2>&1 | tee "$RUNNER_TEMP/head.log" | tail -30
-          echo "HEAD_CLI=$(swift build -c release --show-bin-path)/host-loomc" >> "$GITHUB_ENV"
-      - name: Check Telegram's own screens and sidecars using both CLIs
-        run: |
-          set -euo pipefail
-          cd telegram
-          git ls-files 'packages/*/Sources/*/Loom/*.loom' | wc -l
-          for version in base head; do
-            cli=$BASE_CLI
-            if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
-            rc=0
-            "$cli" check --repo "$PWD" --json > "$RUNNER_TEMP/$version.all" || rc=$?
-            test "$rc" -le 1
-            jq -c '{files,checked,nodes,ok,summary:(.issues|group_by(.severity)|map([.[0].severity,length])),movement:[.issues[] | select(.message|contains("Animating opposite margins"))],errors:([.issues[] | select(.severity=="error")][:5])}' "$RUNNER_TEMP/$version.all"
-            jq -e '.files > 1500 and .checked > 1500 and .nodes > 10000' "$RUNNER_TEMP/$version.all"
-            sha256sum "$RUNNER_TEMP/$version.all"
+          for version in before after; do
+            cd "$RUNNER_TEMP/$version"
+            git show -s --format='%H %s'
+            swift build -c release -j 4 --product loomc 2>&1 | tee "$RUNNER_TEMP/$version.log" | tail -15
+            echo "$version=$(swift build -c release --show-bin-path)/loomc" >> "$GITHUB_ENV"
           done
-          cmp "$RUNNER_TEMP/base.all" "$RUNNER_TEMP/head.all"
-      - name: Compare the ordinary bytecode and check diagnostics of four application screens
-        if: always() && !cancelled() && env.HEAD_CLI != ''
+      - name: Run the submitted benchmark over the six largest standalone screens
         run: |
           set -euo pipefail
-          cd telegram
-          for file in packages/{ChatUI/Sources/ChatUI/Loom/chat.screen,ChatListUI/Sources/ChatListUI/Loom/chatlist.list,PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.page,SettingsUI/Sources/SettingsUI/Loom/settings.root}.loom; do
-            echo "$file"
-            for version in base head; do
-              cli=$BASE_CLI
-              if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
-              "$cli" "$file" --host-prelude -o "$RUNNER_TEMP/$version.loomb"
-              "$cli" check --repo "$PWD" "$file" --json | tee "$RUNNER_TEMP/$version.json" | jq -c '{ok,checked,files,nodes,errors:[.issues[]|select(.severity=="error")]}'
-            done
-            cmp "$RUNNER_TEMP/base.loomb" "$RUNNER_TEMP/head.loomb"
-            cmp "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"
+          docs=(
+            Tests/Fixtures/demos/games/mossling.loom
+            Sources/LoomLayoutPlans/Plans/ChromeLayout.loom
+            Sources/LoomCompiler/Docs/recipes/chat.recipe.loom
+            Sources/LoomLayoutPlans/Plans/ModalLayout.loom
+            Sources/LoomCompiler/Docs/recipes/profile.recipe.loom
+            Sources/LoomLayoutPlans/Plans/SplitLayout.loom
+          )
+          for file in "${docs[@]}"; do
+            "$before" "$file" -o "$RUNNER_TEMP/orig.loomb"
+            "$after" "$file" -o "$RUNNER_TEMP/test.loomb"
+            cmp "$RUNNER_TEMP/orig.loomb" "$RUNNER_TEMP/test.loomb"
+            "$before" check "$file" --json > "$RUNNER_TEMP/orig.json"
+            "$after" check "$file" --json > "$RUNNER_TEMP/test.json"
+            cmp "$RUNNER_TEMP/orig.json" "$RUNNER_TEMP/test.json"
           done
-      - name: Measure a large real chat screen with the same instruction counter
-        if: always() && !cancelled() && env.HEAD_CLI != ''
-        run: |
-          set -euo pipefail
-          cd telegram
-          python3 -B - <<'PY'
-          import os, runpy
+          python3 -B scripts/check-instructions.py "$after" "$before" "${docs[0]}"
+          python3 -B scripts/check-instructions.py "$before" "$before" "${docs[0]}"
+          python3 -B - "$before" "$after" "${docs[@]}" <<'PY'
+          import sys, runpy, statistics, tempfile
           from pathlib import Path
-          bench = runpy.run_path("../engine/scripts/check-instructions.py")
-          file = Path("packages/ChatUI/Sources/ChatUI/Loom/chat.screen.loom").resolve()
-          temp = Path(os.environ["RUNNER_TEMP"])
-          for label, args in (("chat.screen compile", [file, "--host-prelude", "-o", temp / "screen.loomb"]), ("chat.screen check", ["check", file, "--repo", Path.cwd()])):
-              counts = [bench["instructions"]([os.environ[key + "_CLI"], *args], temp / "instructions") for key in ("BASE", "HEAD")]
-              bench["compare"](label, *counts)
+          bench = runpy.run_path("scripts/check-instructions.py")
+          bins = sys.argv[1:3]
+          for mode in ("compile", "check"):
+              totals = [[0,0] for _ in range(3)]
+              for document in sys.argv[3:]:
+                  counts = []
+                  for run in range(3):
+                      results = [0,0]
+                      for idx in ([0,1] if run != 1 else [1,0]):
+                          with tempfile.TemporaryDirectory() as d:
+                              p = Path(d)
+                              cmd = [document, "-o", p/"document.loomb"] if mode=="compile" else ["check", document]
+                              results[idx] = bench["instructions"]([bins[idx], *cmd], p/"report")
+                              totals[run][idx] += results[idx]
+                      counts.append(results)
+                  print(mode, Path(document).name, counts)
+                  bench["compare"](Path(document).name, *[statistics.median(c) for c in zip(*counts)])
+              print(mode, totals)
+              bench["compare"](mode, *[statistics.median(c) for c in zip(*totals)])
           PY
