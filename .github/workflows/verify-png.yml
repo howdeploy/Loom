@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 40
     env:
       BASE: 47a9677118e3fc0738b53d02ff7cc1a5543749fd
-      PRODUCT: 34107da2e072a4fc78ce0f81c3eca512d8e72f55
+      PRODUCT: c1cbaf9859616e9b951887f82c101ca31b1d306f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,6 +57,12 @@ jobs:
             echo "Source $(basename "$picture")"
             /usr/bin/time -f 'peak resident memory %M KiB' target/release/examples/measure "$picture"
           done
+      - name: Compare all 15 PNG color type and depth combinations with a small reference
+        working-directory: Devkit/media
+        run: |
+          set -euo pipefail
+          cp ../../.github/large-png/colors.rs examples/colors.rs
+          cargo run --locked --release --example colors
       - name: Inspect changes for Clippy findings
         working-directory: Devkit/media
         if: always() && !cancelled()
@@ -81,7 +87,7 @@ jobs:
     timeout-minutes: 60
     env:
       BASE: 47a9677118e3fc0738b53d02ff7cc1a5543749fd
-      PRODUCT: 34107da2e072a4fc78ce0f81c3eca512d8e72f55
+      PRODUCT: c1cbaf9859616e9b951887f82c101ca31b1d306f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
