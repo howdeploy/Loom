@@ -306,6 +306,32 @@ Untrusted documents: animation and keyframe durations up to 10 s and 100 repeats
 
 Curves, springs, transitions, keyframes, text morphs and counters run in Core Animation: nothing runs on the main thread while they play and nothing stays allocated after them. A change of state still re-evaluates what reads it, so avoid driving a timeline from a slot that changes every frame; use `keyframes` or `scrub` instead.
 
+#### Moving rows without measuring them again
+
+When a list slides, keep its space in the layout fixed. In this example the two margins always add up to 24 points. Each change of `shift` still makes Loom lay out the rows again, even though they just move. `loomc check` and the editor warn at `margin`.
+
+```loom
+state rows = []
+state shift = 0
+ScrollView {
+    List { for row in rows key row { Text(row) } }
+        .margin(top: shift, bottom: 24 - shift).animation(0.25)
+}
+```
+
+Reserve the 24 points once and animate the translation. The same rule applies to `leading` and `trailing` with `offset(x:)`.
+
+```loom
+state rows = []
+state shift = 0
+ScrollView {
+    List { for row in rows key row { Text(row) } }
+        .margin(bottom: 24).offset(y: shift).animation(0.25)
+}
+```
+
+Keep the margins when the space itself changes or the laid-out coordinates matter. An offset changes where the rows draw and receive taps, but a geometry binding reads the layout before the offset.
+
 ## Testing
 
 Tests see end states only. `advance(ms)` moves the test clock for timers and mock replies, not Core Animation, and `element(id).frame` reads the target value at once, so assert where a view ends up (a fill at 75 % of its track), not the motion. `loomc shot` draws the end state too.
