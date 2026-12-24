@@ -10,7 +10,7 @@ Open pull requests against `main`. Only finished work, no drafts. The [house rul
 
 Run the tests with `swift test`.
 
-For a new compiler check, compare Release builds before and after on the same Linux machine with Valgrind. `python3 scripts/check-instructions.py path/to/old/loomc-telegram path/to/new/loomc-telegram` measures ordinary compilation and `check` on the five largest desktop fixtures. Use the same Telegram host for both. For standalone documents use plain `loomc` binaries and append the paths to the documents.
+For a new compiler check, compare Release builds before and after on the same Linux machine with Valgrind. `python3 scripts/check-instructions.py path/to/old/loomc-telegram path/to/new/loomc-telegram` measures ordinary compilation and `check` on the chat list, profile, settings and history, including the large modules they import. Use the same Telegram host for both. For standalone documents use plain `loomc` binaries and append the paths to the documents.
 
 **One open pull request per person in this repository**, also while it waits for our review (since 24 December 2026). Open the next one when it is merged or closed. Requests that were already open that day stay. Put small fixes that belong together into one request.
 
