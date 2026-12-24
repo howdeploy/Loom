@@ -2,6 +2,7 @@ name: Cross-platform Loom
 
 on:
   push:
+    branches-ignore: [checks/large-png]
   pull_request:
   workflow_dispatch:
 
