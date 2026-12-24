@@ -22,14 +22,17 @@ def compare(label, before, after):
 
 def main():
     parser = argparse.ArgumentParser(description="Compare Release loomc binaries under Valgrind on Linux. "
-                                     "The five largest desktop screens need two loomc-telegram builds.")
+                                     "The large Telegram screens need two loomc-telegram builds.")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("documents", type=Path, nargs="*", help="standalone .loom files for plain loomc")
     args = parser.parse_args()
     binaries = [args.before.resolve(), args.after.resolve()]
     fixtures = Path(__file__).resolve().parents[1] / "Devkit/desktop/fixtures"
-    screens = args.documents or sorted(fixtures.glob("*.loom"), key=lambda f: -f.stat().st_size)[:5]
+    screens = args.documents or [
+        fixtures / f"{name}.loom"
+        for name in ("chatlist.list", "peer.info.page", "settings.root", "chat.history.list.drawn")
+    ]
     flags = [] if args.documents else ["--host-prelude"]
     os.environ["SWIFT_DETERMINISTIC_HASHING"] = "1"
     print(f"{'document':32} {'before':>14} {'after':>14} {'change':>8}")
