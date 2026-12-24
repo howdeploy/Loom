@@ -1,4 +1,4 @@
-name: Measure the largest Loom screens with the Telegram host
+name: Check Loom row movement on Linux
 
 on:
   push:
@@ -9,112 +9,103 @@ permissions:
   contents: read
 
 jobs:
-  compare:
+  compiler:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 75
     env:
       BASE: 2271580b5cf89880bc4ae4d2b93dc3f137923345
-      PRODUCT: 8004a88215f11e6be86d861139da8dced03e713c
-      SWIFT_DETERMINISTIC_HASHING: 1
-      LC_ALL: C.UTF-8
+      PRODUCT: d26e2034e4472df305be9b4d6f7406e4025c0759
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 20
+          fetch-depth: 24
           persist-credentials: false
-          path: engine
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: TelegramMessenger/telegram-macos
-          ref: 42ed7c9fa062ca8c2cf081e2a9b866483bfe0be3
-          path: telegram
-          persist-credentials: false
-          sparse-checkout: |
-            packages/BoundedInflate
-            packages/PlatformServices
-            packages/Strings
-            packages/LoomTelegram
-      - name: Assemble the two unmodified release sources and the same Telegram host
+      - name: Check the candidate and the upstream rules
         run: |
           set -euo pipefail
           swift --version
-          git -C engine diff --exit-code "$PRODUCT" HEAD -- Sources Tests Package.swift
-          git -C telegram rev-parse HEAD
-          for version in base head; do
-            sha=$BASE
-            if [[ $version == head ]]; then sha=$PRODUCT; fi
-            dir="$RUNNER_TEMP/$version"
-            mkdir -p "$dir"
-            git -C engine worktree add --detach "$dir/Loom" "$sha"
-            cp -R engine/.github/host-check "$dir/Hosted"
-            for package in BoundedInflate PlatformServices Strings LoomTelegram; do
-              cp -R "telegram/packages/$package" "$dir/$package"
-            done
+          git diff --exit-code "$PRODUCT" HEAD -- Sources Tests scripts CONTRIBUTING.md Package.swift
+          git diff --check "$BASE" "$PRODUCT"
+          git diff --stat "$BASE" "$PRODUCT"
+          scripts/unsafe-diff.sh "$BASE" "$PRODUCT"
+      - name: Run the compiler and editor regressions
+        run: |
+          set -euo pipefail
+          swift test -j 4 --filter 'PortableCheckTests|LoomUIPortableTests.CompilationTests|DocsExampleTests' 2>&1 | tee "$RUNNER_TEMP/targeted.log" | tail -65
+          grep -E 'testAnimatedRowMovementIsOnlyAWarningInCheck|testOnlyTheEditorChecksForAnimatedLayout|testAnimatedLayoutKeepsResizing|testAnimatedRowWarningUses' "$RUNNER_TEMP/targeted.log"
+      - name: Inspect repo documents
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          bin=$(swift build --show-bin-path)/loomc
+          test -x "$bin"
+          for dir in Tests/Fixtures Sources/LoomCompiler/Docs Sources/LoomGalleryDemos/Resources Sources/LoomLayoutPlans/Plans Benchmarks/LoomLayoutBench/Scenes Devkit/desktop/fixtures; do
+            echo "$dir"
+            rc=0
+            "$bin" check "$dir" --json >"$RUNNER_TEMP/documents.json" || rc=$?
+            if ! jq -ec '{checked, files, summary:(.issues|group_by(.severity)|map([.[0].severity,length])), found:[.issues[]? | select(.message | contains("Animating opposite margins"))]}' "$RUNNER_TEMP/documents.json"; then
+              head -c 350 "$RUNNER_TEMP/documents.json"
+              exit 1
+            fi
+            test "$rc" -le 1
           done
+
+      - name: Run the whole package
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          swift test --skip-build -j 4 2>&1 | tee "$RUNNER_TEMP/full.log" | tail -25 || { grep -E 'error:| failed |Fatal error|signal [0-9]+' "$RUNNER_TEMP/full.log" | tail -40; exit 1; }
+
+  release:
+    if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      BASE: 2271580b5cf89880bc4ae4d2b93dc3f137923345
+      PRODUCT: d26e2034e4472df305be9b4d6f7406e4025c0759
+      SWIFT_DETERMINISTIC_HASHING: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 24
+          persist-credentials: false
+      - name: Set up the same compiler and counter for both commits
+        run: |
+          set -euo pipefail
+          swift --version
+          git diff --exit-code "$PRODUCT" HEAD -- Sources Tests scripts Package.swift
+          git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/after" "$PRODUCT"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends valgrind
           valgrind --version
-      - name: Build the original portable CLI with LoomHostProfile.telegram
+      - name: Build both unmodified Release CLIs
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/base/Hosted"
-          swift build -c release -j 4 --product host-loomc 2>&1 | tee "$RUNNER_TEMP/base.log" | tail -30
-          echo "BASE_CLI=$(swift build -c release --show-bin-path)/host-loomc" >> "$GITHUB_ENV"
-      - name: Confirm the top five documents compile and check with the original host
-        run: |
-          set -euo pipefail
-          cd engine
-          git ls-files -z '*.loom' | xargs -0 stat -c '%s %n' | sort -nr > "$RUNNER_TEMP/sizes"
-          head -5 "$RUNNER_TEMP/sizes" | cut -d' ' -f2- > "$RUNNER_TEMP/screens"
-          while read -r file; do
-            echo "== $file =="
-            "$BASE_CLI" "$file" --host-prelude -o "$RUNNER_TEMP/base.loomb"
-            "$BASE_CLI" check "$file" --json | jq -c '{ok,files,checked,nodes,errors:[.issues[]|select(.severity=="error")]}'
-          done < "$RUNNER_TEMP/screens"
-      - name: Build the candidate portable CLI with LoomHostProfile.telegram
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/head/Hosted"
-          swift build -c release -j 4 --product host-loomc 2>&1 | tee "$RUNNER_TEMP/head.log" | tail -30
-          echo "HEAD_CLI=$(swift build -c release --show-bin-path)/host-loomc" >> "$GITHUB_ENV"
-      - name: Compare output, diagnostics, and release guest instructions on the same runner
-        run: |
-          set -euo pipefail
-          cd engine
-          while read -r file; do
-            for version in base head; do
-              cli=$BASE_CLI
-              if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
-              "$cli" "$file" --host-prelude -o "$RUNNER_TEMP/$version.loomb"
-              "$cli" check "$file" --json | jq -Sc . > "$RUNNER_TEMP/$version.json"
-            done
-            cmp "$RUNNER_TEMP/base.loomb" "$RUNNER_TEMP/head.loomb"
-            diff -u "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"
-            for mode in compile check; do
-              args=(check "$file")
-              if [[ $mode == compile ]]; then args=("$file" --host-prelude -o "$RUNNER_TEMP/output.loomb"); fi
-              for cli in "$BASE_CLI" "$HEAD_CLI"; do
-                valgrind --tool=cachegrind --cache-sim=no --branch-sim=no --cachegrind-out-file="$RUNNER_TEMP/ir" --log-file="$RUNNER_TEMP/vglog" "$cli" "${args[@]}" >/dev/null || { tail -30 "$RUNNER_TEMP/vglog"; exit 1; }
-                count=$(awk '$1=="summary:" {print $2}' "$RUNNER_TEMP/ir")
-                test "$count" -gt 0
-                if [[ $cli == "$BASE_CLI" ]]; then before=$count; else after=$count; fi
-              done
-              echo "$mode $file $before $after" | tee -a "$RUNNER_TEMP/counts"
-            done
-          done < "$RUNNER_TEMP/screens"
-          awk '{b[$1]+=$3; a[$1]+=$4} END {for (m in b) printf "%s %.0f %.0f %+.3f%%\n",m,b[m],a[m],100*(a[m]/b[m]-1)}' "$RUNNER_TEMP/counts"
-      - name: Check all desktop fixtures with Telegram and compare the reports
-        if: always() && !cancelled() && env.HEAD_CLI != ''
-        run: |
-          set -euo pipefail
-          cd engine
-          for version in base head; do
-            cli=$BASE_CLI
-            if [[ "$version" == head ]]; then cli=$HEAD_CLI; fi
-            rc=0
-            "$cli" check Devkit/desktop/fixtures --json > "$RUNNER_TEMP/$version.all" || rc=$?
-            test "$rc" -le 1
-            jq -c '{files,checked,nodes,summary:(.issues|group_by(.severity)|map([.[0].severity,length])),movement:[.issues[] | select(.message|contains("Animating opposite margins"))]}' "$RUNNER_TEMP/$version.all"
+          for version in before after; do
+            cd "$RUNNER_TEMP/$version"
+            git show -s --format='%H %s'
+            swift build -c release -j 4 --product loomc 2>&1 | tee "$RUNNER_TEMP/$version.log" | tail -15
+            echo "$version=$(swift build -c release --show-bin-path)/loomc" >> "$GITHUB_ENV"
           done
-          diff -u "$RUNNER_TEMP/base.all" "$RUNNER_TEMP/head.all" | cut -c1-180
+      - name: Run the submitted benchmark over the six largest standalone screens
+        run: |
+          set -euo pipefail
+          docs=(
+            Tests/Fixtures/demos/games/mossling.loom
+            Sources/LoomLayoutPlans/Plans/ChromeLayout.loom
+            Sources/LoomCompiler/Docs/recipes/chat.recipe.loom
+            Sources/LoomLayoutPlans/Plans/ModalLayout.loom
+            Sources/LoomCompiler/Docs/recipes/profile.recipe.loom
+            Sources/LoomLayoutPlans/Plans/SplitLayout.loom
+          )
+          for file in "${docs[@]}"; do
+            "$before" "$file" -o "$RUNNER_TEMP/orig.loomb"
+            "$after" "$file" -o "$RUNNER_TEMP/test.loomb"
+            cmp "$RUNNER_TEMP/orig.loomb" "$RUNNER_TEMP/test.loomb"
+            "$before" check "$file" --json > "$RUNNER_TEMP/orig.json"
+            "$after" check "$file" --json > "$RUNNER_TEMP/test.json"
+            cmp "$RUNNER_TEMP/orig.json" "$RUNNER_TEMP/test.json"
+          done
+          python3 -B scripts/check-instructions.py "$before" "$after" "${docs[@]}"
