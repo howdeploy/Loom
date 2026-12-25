@@ -1,4 +1,4 @@
-name: Run the release media suite with the shared ICC cache and FFmpeg
+name: Check still image decoding and the C ABI on macOS Intel without video dependencies
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   media:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
-    runs-on: ubuntu-24.04
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
       BASE: 9e231c9b613f2d94e793bab908939094f8bfdc8e
@@ -21,63 +21,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 32
-      - name: Verify the product and the toolchain
+      - name: Confirm the same product and lock files
         run: |
           set -euo pipefail
           git diff --exit-code "$PRODUCT" HEAD -- Devkit
           git diff --check "$BASE" "$PRODUCT"
-          git diff --exit-code 20fcd446c369d403cad96c9f14a1771d47ebccab "$PRODUCT" -- Devkit/media/Cargo.toml Devkit/media/Cargo.lock Devkit/media/src/large.rs
-          scripts/unsafe-diff.sh "$BASE" "$PRODUCT"
           rustc --version
-          cargo --version
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg time
-          ffmpeg -version | head -n 1
-      - name: Test RGBA, grayscale, scale, color profiles, orientation and refusal
+          uname -m
+      - name: Build and decode media fixtures
         working-directory: Devkit/media
         run: |
-          set -euo pipefail
-          cargo test --locked --release --lib large_png:: -- --nocapture --test-threads=1
-      - name: Run the whole media crate
-        working-directory: Devkit/media
-        if: always() && !cancelled()
-        run: |
-          set -euo pipefail
-          cargo test --locked --release -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/tests" | tail -27
-          grep -E '^test result:' "$RUNNER_TEMP/tests"
-      - name: Measure isolated decoder peak memory with a fresh process for each picture
+          cargo build --release --locked
+          cargo test --release --locked --lib -- large_png:: large:: colors:: still:: --nocapture --test-threads=1
+      - name: Test the media C ABI
         working-directory: Devkit/media
         run: |
-          set -euo pipefail
-          export FIXTURES="$RUNNER_TEMP/screens"
-          mkdir -p "$FIXTURES" examples
-          python3 -B ../../.github/large-png/fixtures.py
-          cp ../../.github/large-png/measure.rs examples/measure.rs
-          cargo build --release --locked --example measure
-          for picture in "$FIXTURES"/*.png; do
-            echo "Source $(basename "$picture")"
-            /usr/bin/time -f 'peak resident memory %M KiB' target/release/examples/measure "$picture"
-          done
-      - name: Compare all 15 PNG color type and depth combinations with a small reference
-        working-directory: Devkit/media
-        run: |
-          set -euo pipefail
-          cp ../../.github/large-png/colors.rs examples/colors.rs
-          cargo run --locked --release --example colors
-      - name: Inspect changes for Clippy findings
-        working-directory: Devkit/media
-        if: always() && !cancelled()
-        run: |
-          set -euo pipefail
-          cargo clippy --locked --release --lib --tests --no-deps --message-format=short 2>&1 | tee "$RUNNER_TEMP/lint" | tail -25
-          if grep -E 'src/large_png.rs:.*(warning|error)' "$RUNNER_TEMP/lint"; then exit 1; fi
-      - name: Show the formatter's result for the new module
-        working-directory: Devkit/media
-        if: always() && !cancelled()
-        run: |
-          set -euo pipefail
-          rustfmt --edition 2024 --emit stdout src/large_png.rs > "$RUNNER_TEMP/formatted"
-          echo BEGIN-RUSTFMT
-          cat "$RUNNER_TEMP/formatted"
-          echo END-RUSTFMT
-          rustfmt --edition 2024 --check src/large_png.rs
+          cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
+          DYLD_LIBRARY_PATH="$PWD/target/release" target/abi
