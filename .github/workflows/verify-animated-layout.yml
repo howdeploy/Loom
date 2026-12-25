@@ -1,4 +1,4 @@
-name: Recheck compiler overhead with equal output paths and reversed build order
+name: Check the Swift instruction counter against real Telegram modules
 
 on:
   push:
@@ -9,79 +9,63 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  compare:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [system, '6.2.3']
     env:
       BASE: 2271580b5cf89880bc4ae4d2b93dc3f137923345
       PRODUCT: a08f8b2ee4858049379e7bf1e272c64e85ae9d89
       SWIFT_DETERMINISTIC_HASHING: 1
+      LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 40
           persist-credentials: false
-      - name: Set up the same compiler and counter for both commits
+          path: engine
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: 42ed7c9fa062ca8c2cf081e2a9b866483bfe0be3
+          path: telegram
+          persist-credentials: false
+          sparse-checkout: |
+            packages/BoundedInflate
+            packages/PlatformServices
+            packages/Strings
+            packages/LoomTelegram
+      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9
+        if: matrix.toolchain != 'system'
+        with:
+          swift-version: '6.2.3'
+      - name: Count instructions for the source normalization in the unmodified host
         run: |
           set -euo pipefail
           swift --version
-          git diff --exit-code "$PRODUCT" HEAD -- Sources Tests scripts Package.swift
-          git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
-          git worktree add --detach "$RUNNER_TEMP/after" "$PRODUCT"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends valgrind
-          valgrind --version
-      - name: Build both unmodified Release CLIs
-        run: |
-          set -euo pipefail
-          for version in before after; do
-            cd "$RUNNER_TEMP/$version"
-            git show -s --format='%H %s'
-            swift build -c release -j 4 --product loomc 2>&1 | tee "$RUNNER_TEMP/$version.log" | tail -15
-            echo "$version=$(swift build -c release --show-bin-path)/loomc" >> "$GITHUB_ENV"
+          cd telegram/packages/LoomTelegram/Sources/LoomTelegram
+          swiftc -O -o "$RUNNER_TEMP/normalize" -e '
+            import Foundation
+            for name in CommandLine.arguments.dropFirst() {
+                let text = try String(contentsOfFile: name, encoding: .utf8)
+                print(name, text.replacingOccurrences(of: "\r\n", with: "\n").utf8.count)
+            }
+          '
+          "$RUNNER_TEMP/normalize" Resources/modules/*.loom > "$RUNNER_TEMP/original"
+          cat "$RUNNER_TEMP/original"
+          success=0
+          export SWIFT_BACKTRACE=disable
+          for option in "" "--aspace-minaddr=0x100000000" "--tool=cachegrind"; do
+            echo "Testing option $option"
+            if valgrind --tool=callgrind $option "$RUNNER_TEMP/normalize" Resources/modules/*.loom > "$RUNNER_TEMP/result" && cmp "$RUNNER_TEMP/original" "$RUNNER_TEMP/result"; then
+              echo "Normalized the full module set under $option"
+              success=1
+            fi
           done
-      - name: Run the submitted benchmark over the six largest standalone screens
-        run: |
-          set -euo pipefail
-          docs=(
-            Tests/Fixtures/demos/games/mossling.loom
-            Sources/LoomLayoutPlans/Plans/ChromeLayout.loom
-            Sources/LoomCompiler/Docs/recipes/chat.recipe.loom
-            Sources/LoomLayoutPlans/Plans/ModalLayout.loom
-            Sources/LoomCompiler/Docs/recipes/profile.recipe.loom
-            Sources/LoomLayoutPlans/Plans/SplitLayout.loom
-          )
-          for file in "${docs[@]}"; do
-            "$before" "$file" -o "$RUNNER_TEMP/orig.loomb"
-            "$after" "$file" -o "$RUNNER_TEMP/test.loomb"
-            cmp "$RUNNER_TEMP/orig.loomb" "$RUNNER_TEMP/test.loomb"
-            "$before" check "$file" --json > "$RUNNER_TEMP/orig.json"
-            "$after" check "$file" --json > "$RUNNER_TEMP/test.json"
-            cmp "$RUNNER_TEMP/orig.json" "$RUNNER_TEMP/test.json"
-          done
-          python3 -B scripts/check-instructions.py "$after" "$before" "${docs[0]}"
-          python3 -B scripts/check-instructions.py "$before" "$before" "${docs[0]}"
-          python3 -B - "$before" "$after" "${docs[@]}" <<'PY'
-          import sys, runpy, statistics, tempfile
-          from pathlib import Path
-          bench = runpy.run_path("scripts/check-instructions.py")
-          bins = sys.argv[1:3]
-          for mode in ("compile", "check"):
-              totals = [[0,0] for _ in range(3)]
-              for document in sys.argv[3:]:
-                  counts = []
-                  for run in range(3):
-                      results = [0,0]
-                      for idx in ([0,1] if run != 1 else [1,0]):
-                          with tempfile.TemporaryDirectory() as d:
-                              p = Path(d)
-                              cmd = [document, "-o", p/"document.loomb"] if mode=="compile" else ["check", document]
-                              results[idx] = bench["instructions"]([bins[idx], *cmd], p/"report")
-                              totals[run][idx] += results[idx]
-                      counts.append(results)
-                  print(mode, Path(document).name, counts)
-                  bench["compare"](Path(document).name, *[statistics.median(c) for c in zip(*counts)])
-              print(mode, totals)
-              bench["compare"](mode, *[statistics.median(c) for c in zip(*totals)])
-          PY
+          test "$success" -eq 1
