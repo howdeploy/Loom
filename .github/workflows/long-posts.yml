@@ -1,0 +1,63 @@
+name: Trace cold chat rows on Linux
+on:
+  push:
+    branches: [checks/desktop-long-posts]
+    paths: [.github/workflows/long-posts.yml, '.github/long-posts/**']
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 9e231c9b613f2d94e793bab908939094f8bfdc8e
+      LOOM_BENCH: '1'
+      LOOM_HOST_AVX2: '0'
+      GPUI_RENDERER: cpu
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Set up the Linux desktop dependencies
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$BASE" -- Sources Tests Benchmarks Devkit tools
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-x11 ffmpeg libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xauth xdotool xvfb fonts-dejavu-core fonts-noto-color-emoji
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+          cat /proc/sys/kernel/perf_event_paranoid
+          perf stat -e instructions:u true || true
+          uname -m
+          nproc
+          lscpu | head -20
+      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9
+        with:
+          swift-version: '6.2.3'
+      - name: Build the release LoomDesktop package
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cd Devkit/desktop
+          ./package.sh
+          sha256sum dist/LoomDesktop/{LoomDesktop,libloom_gpui.so}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reference-linux
+          path: Devkit/desktop/dist/LoomDesktop.tar.gz
+          retention-days: 1
+      - name: Run stock scenes on X11 with software rendering
+        run: |
+          set -euo pipefail
+          cd Devkit/desktop/dist/LoomDesktop
+          timeout 300s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- python3 "$GITHUB_WORKSPACE/.github/long-posts/report.py" ./LoomDesktop "$RUNNER_TEMP/trace"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timings
+          path: ${{ runner.temp }}/trace/*.json
+          retention-days: 7
