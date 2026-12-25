@@ -1,0 +1,73 @@
+name: Verify one-document-modal
+
+on:
+  push:
+    branches: [checks/one-document-modal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode 26.2 on macOS
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app
+      - name: Import Swift signing keys on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os != 'Windows'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - run: swift --version
+      - name: Check unsafe diff and whitespace
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          git diff --check 5985f907..fce4a455
+          bash scripts/unsafe-diff.sh 5985f907 fce4a455
+      - name: Run LoomUIPortableTests on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          swift test -j 2 -Xswiftc -gnone --filter "DocumentModal|PortableModalView|ModalContainerBinding|ModalSourceHold|PortablePresentationHost|PortableSlotFade"
+      - name: Reproduce failures on base with new portable tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" 5985f907
+          cp Tests/LoomUIPortableTests/DocumentModalViewPortableTests.swift "$RUNNER_TEMP/base/Tests/LoomUIPortableTests/DocumentModalViewPortableTests.swift"
+          set +e
+          (cd "$RUNNER_TEMP/base" && swift test -j 2 -Xswiftc -gnone --filter DocumentModalViewPortableTests)
+          rc=$?
+          set -e
+          echo "base reproduction exit code: $rc"
+          test "$rc" -ne 0
+      - name: Run LoomUITests and LoomUIPortableTests on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter "DocumentModalTests|DocumentModalPlanTests|DocumentModalPortableTests|FloatingLayoutTests|ModalPresentationTests|GlassOutlineTests"
+          swift build -c release --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Run LoomUIPortableTests on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608 --filter "DocumentModal|PortableModalView|ModalContainerBinding|ModalSourceHold|PortablePresentationHost|PortableSlotFade"
