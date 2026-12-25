@@ -1,0 +1,63 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/StageTimes.swift b/Devkit/desktop/Sources/LoomDesktop/StageTimes.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/StageTimes.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/StageTimes.swift
+@@ -49 +49,2 @@
+-    mutating func start(frame: Int) {
++    mutating func start(frame: Int) {
++        PostTrace.begin(frame)
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
+@@ -55 +55,3 @@
+-    init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
++    init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.layout.record(traceStart, work: key.spans.count) }
+@@ -194 +196,3 @@
+-    fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
++    fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.block.record(traceStart, work: layout.bounds.count) }
+@@ -221 +225,3 @@
+-        let id = loom_text_end()
++        let traceLines = ThreadClock.now
++        let id = loom_text_end()
++        PostTrace.lines.record(traceLines, work: layout.bounds.count)
+@@ -453 +459,3 @@
+-        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
++        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
++            let traceStart = ThreadClock.now
++            defer { PostTrace.split.record(traceStart, work: spans.count) }
+@@ -667 +675,3 @@
+-        let made = ElementText(e, build(e, drawing: drawing, ink: ink), generation: generation), content = made.content
++        let traceStart = ThreadClock.now
++        let made = ElementText(e, build(e, drawing: drawing, ink: ink), generation: generation), content = made.content
++        PostTrace.content.record(traceStart, work: content.spans.count)
+@@ -856 +866,3 @@
+-    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
++    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.measure.record(traceStart) }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift b/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift
+@@ -151 +151,5 @@
+-    static func breaks(in text: String) -> [Int] { (0..<loom_text_breaks(plain(text))).map { Int(loom_text_break($0)) } }
++    static func breaks(in text: String) -> [Int] {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.words.record(traceStart, work: text.utf8.count) }
++        return (0..<loom_text_breaks(plain(text))).map { Int(loom_text_break($0)) }
++    }
+@@ -162 +166,3 @@
+-    private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
++    private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.shape.record(traceStart, work: key.text.utf8.count) }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Canvas.swift b/Devkit/desktop/Sources/LoomDesktop/Canvas.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/Canvas.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Canvas.swift
+@@ -574 +574,3 @@
+-    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil, lines: Range<Int>? = nil) {
++    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil, lines: Range<Int>? = nil) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.drawn.record(traceStart, work: lines?.count ?? block.lines) }

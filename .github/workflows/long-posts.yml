@@ -1,10 +1,11 @@
-name: Trace cold chat rows on Linux
+name: Break down cold post measurement, shaping and painting in LoomDesktop
 on:
   push:
     branches: [checks/desktop-long-posts]
     paths: [.github/workflows/long-posts.yml, '.github/long-posts/**']
 permissions:
   contents: read
+  actions: read
 
 jobs:
   trace:
@@ -37,27 +38,36 @@ jobs:
       - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9
         with:
           swift-version: '6.2.3'
-      - name: Build the release LoomDesktop package
-        run: |
-          set -euo pipefail
-          swift --version
-          rustc --version
-          cd Devkit/desktop
-          ./package.sh
-          sha256sum dist/LoomDesktop/{LoomDesktop,libloom_gpui.so}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: reference-linux
-          path: Devkit/desktop/dist/LoomDesktop.tar.gz
-          retention-days: 1
-      - name: Run stock scenes on X11 with software rendering
+          path: ${{ runner.temp }}/reference
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51698759715
+      - name: Instrument the Swift host using the unchanged release library
         run: |
           set -euo pipefail
-          cd Devkit/desktop/dist/LoomDesktop
-          timeout 300s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- python3 "$GITHUB_WORKSPACE/.github/long-posts/report.py" ./LoomDesktop "$RUNNER_TEMP/trace"
+          tar -xzf "$RUNNER_TEMP/reference/LoomDesktop.tar.gz" -C "$RUNNER_TEMP/reference"
+          export LOOM_HOST_LIBRARY="$RUNNER_TEMP/reference/LoomDesktop"
+          sha256sum "$LOOM_HOST_LIBRARY"/{LoomDesktop,libloom_gpui.so}
+          git apply --unidiff-zero .github/long-posts/profile.patch
+          cp .github/long-posts/PostTrace.swift Devkit/desktop/Sources/LoomDesktop/
+          cd Devkit/desktop
+          flags=(-c release --static-swift-stdlib -Xlinker --no-export-dynamic -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -z -Xlinker pack-relative-relocs)
+          swift build "${flags[@]}" 2>&1 | tee "$RUNNER_TEMP/build" | tail -28 || { grep -E 'error:' "$RUNNER_TEMP/build" | tail -22; exit 1; }
+          bin=$(swift build "${flags[@]}" --show-bin-path)
+          cp "$bin/LoomDesktop" "$LOOM_HOST_LIBRARY/profile"
+      - name: Measure individual main thread calls in the same scene
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/reference/LoomDesktop"
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- ./profile --bench chat-rich-text --frames 240 --json "$RUNNER_TEMP/timing.json" 2>&1 | tee "$RUNNER_TEMP/counts.log"
+          grep -c '^post ' "$RUNNER_TEMP/counts.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: timings
-          path: ${{ runner.temp }}/trace/*.json
+          name: detailed-timings
+          path: |
+            ${{ runner.temp }}/timing.json
+            ${{ runner.temp }}/counts.log
           retention-days: 7
