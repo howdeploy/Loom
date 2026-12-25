@@ -1,4 +1,4 @@
-name: Check instruction measurement for stock LoomDesktop
+name: Profile only the Swift painter for scrolling posts
 on:
   push:
     branches: [checks/desktop-long-posts]
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 8
+          fetch-depth: 14
           persist-credentials: false
       - name: Set up the Linux desktop dependencies
         run: |
@@ -38,23 +38,26 @@ jobs:
       - name: Inspect the runner counters and stock executable
         run: |
           set -euo pipefail
-          cat /proc/sys/kernel/perf_event_paranoid
-          perf stat -e instructions:u true || true
-          sudo perf stat -e instructions:u true || true
           valgrind --version
           tar -xzf "$RUNNER_TEMP/reference/LoomDesktop.tar.gz" -C "$RUNNER_TEMP/reference"
           cd "$RUNNER_TEMP/reference/LoomDesktop"
           sha256sum LoomDesktop libloom_gpui.so
-          nm LoomDesktop | grep -E '5BenchC(4tick|5frame|8measured)' | head -15 || true
-      - name: Smoke test the full host under Callgrind
+          nm LoomDesktop | grep -E '7PainterC5paint' | head -14 || true
+      - name: Find hot functions under Painter.paint
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/reference/LoomDesktop"
+          symbol=$(nm LoomDesktop | awk '$3 ~ /7PainterC5paint_4size/ { print $3; exit }' || true)
+          echo "$symbol"
+          test -n "$symbol"
           rc=0
-          timeout 300s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- valgrind --aspace-minaddr=0x100000000 --tool=callgrind --callgrind-out-file="$RUNNER_TEMP/test.ir" ./LoomDesktop --bench chat-rich-text --frames 12 --json "$RUNNER_TEMP/result.json" 2>&1 | tee "$RUNNER_TEMP/trace.log" | tail -28 || rc=$?
+          timeout 300s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- valgrind --aspace-minaddr=0x100000000 --tool=callgrind --toggle-collect="$symbol" --callgrind-out-file="$RUNNER_TEMP/test.ir" ./LoomDesktop --bench chat-rich-text --frames 30 --json "$RUNNER_TEMP/result.json" 2>&1 | tee "$RUNNER_TEMP/trace.log" | tail -28 || rc=$?
           if [[ -s "$RUNNER_TEMP/test.ir" ]]; then
             grep -E '^(events|summary|totals):' "$RUNNER_TEMP/test.ir" | tail -6 || true
-            callgrind_annotate --auto=no --inclusive=no "$RUNNER_TEMP/test.ir" | head -42 | cut -c1-160 || true
+            for attr in yes no; do
+              callgrind_annotate --auto=no --inclusive=$attr --threshold=99.99 "$RUNNER_TEMP/test.ir" | sed 's@/home/runner/work/Loom/Loom/Devkit/desktop/Sources/LoomDesktop/@@g' | head -90 | cut -c1-196 || true
+            done
+            callgrind_annotate --auto=no --tree=caller "$RUNNER_TEMP/test.ir" | head -74 | cut -c1-164 || true
           fi
           if [[ -s "$RUNNER_TEMP/result.json" ]]; then
             jq '{frames, painted, window, graphics}' "$RUNNER_TEMP/result.json"
