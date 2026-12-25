@@ -1,7 +1,7 @@
 import Foundation
 
 enum PostTrace: Int, CaseIterable {
-    case measure, content, layout, split, shape, words, block, lines, drawn
+    case paint, tree, look, node, label, placed, attachments, spoilers, image, resolved, backgrounds, blocks, drawn, figures, row, replay, record, quotes
 
     struct Record {
         var count = 0

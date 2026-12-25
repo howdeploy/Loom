@@ -1,4 +1,4 @@
-name: Break down cold post measurement, shaping and painting in LoomDesktop
+name: Measure painting, backgrounds and row replay in long posts
 on:
   push:
     branches: [checks/desktop-long-posts]
@@ -57,16 +57,16 @@ jobs:
           swift build "${flags[@]}" 2>&1 | tee "$RUNNER_TEMP/build" | tail -28 || { grep -E 'error:' "$RUNNER_TEMP/build" | tail -22; exit 1; }
           bin=$(swift build "${flags[@]}" --show-bin-path)
           cp "$bin/LoomDesktop" "$LOOM_HOST_LIBRARY/profile"
-      - name: Measure individual main thread calls in the same scene
+      - name: Break down the painter in the stock long-post scene
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/reference/LoomDesktop"
-          timeout 150s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- ./profile --bench chat-rich-text --frames 240 --json "$RUNNER_TEMP/timing.json" 2>&1 | tee "$RUNNER_TEMP/counts.log"
+          timeout 250s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- ./profile --bench chat-rich-text --frames 240 --json "$RUNNER_TEMP/timing.json" 2>&1 | tee "$RUNNER_TEMP/counts.log"
           grep -c '^post ' "$RUNNER_TEMP/counts.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: detailed-timings
+          name: paint-timings
           path: |
             ${{ runner.temp }}/timing.json
             ${{ runner.temp }}/counts.log

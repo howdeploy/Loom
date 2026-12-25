@@ -5,59 +5,111 @@ diff --git a/Devkit/desktop/Sources/LoomDesktop/StageTimes.swift b/Devkit/deskto
 -    mutating func start(frame: Int) {
 +    mutating func start(frame: Int) {
 +        PostTrace.begin(frame)
-diff --git a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
---- a/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
-+++ b/Devkit/desktop/Sources/LoomDesktop/Typesetter.swift
-@@ -55 +55,3 @@
--    init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
-+    init(_ key: Typesetter.Key, headerWidths: [CGFloat?] = [], type: Typesetter) {
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -272 +272,3 @@
+-    func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
++    func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
 +        let traceStart = ThreadClock.now
-+        defer { PostTrace.layout.record(traceStart, work: key.spans.count) }
-@@ -194 +196,3 @@
--    fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
-+    fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
++        defer { PostTrace.paint.record(traceStart) }
+@@ -313 +315,3 @@
+-        if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
++        let traceTree = ThreadClock.now
++        if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
++        PostTrace.tree.record(traceTree)
+@@ -387 +391,3 @@
+-    func look(_ e: Element) -> Look {
++    func look(_ e: Element) -> Look {
 +        let traceStart = ThreadClock.now
-+        defer { PostTrace.block.record(traceStart, work: layout.bounds.count) }
-@@ -221 +225,3 @@
--        let id = loom_text_end()
-+        let traceLines = ThreadClock.now
-+        let id = loom_text_end()
-+        PostTrace.lines.record(traceLines, work: layout.bounds.count)
-@@ -453 +459,3 @@
--        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
-+        fileprivate init(_ spans: [Span], _ shaper: HostTextShaper, growing earlier: Split?) {
-+            let traceStart = ThreadClock.now
-+            defer { PostTrace.split.record(traceStart, work: spans.count) }
-@@ -667 +675,3 @@
--        let made = ElementText(e, build(e, drawing: drawing, ink: ink), generation: generation), content = made.content
++        defer { PostTrace.look.record(traceStart) }
+@@ -711 +717,3 @@
+-    private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
++    private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
 +        let traceStart = ThreadClock.now
-+        let made = ElementText(e, build(e, drawing: drawing, ink: ink), generation: generation), content = made.content
-+        PostTrace.content.record(traceStart, work: content.spans.count)
-@@ -856 +866,3 @@
--    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
-+    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
++        defer { PostTrace.node.record(traceStart) }
+@@ -1657 +1665,3 @@
+-    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
++    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
 +        let traceStart = ThreadClock.now
-+        defer { PostTrace.measure.record(traceStart) }
-diff --git a/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift b/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift
---- a/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift
-+++ b/Devkit/desktop/Sources/LoomDesktop/TextShaper.swift
-@@ -151 +151,5 @@
--    static func breaks(in text: String) -> [Int] { (0..<loom_text_breaks(plain(text))).map { Int(loom_text_break($0)) } }
-+    static func breaks(in text: String) -> [Int] {
++        defer { PostTrace.label.record(traceStart) }
+@@ -1731 +1741,3 @@
+-    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil) {
++    func draw(_ placed: Typesetter.Placed, _ e: Element, _ c: Canvas, lines: Range<Int>? = nil, roll: (digits: TextRoll, progress: Double)? = nil) {
 +        let traceStart = ThreadClock.now
-+        defer { PostTrace.words.record(traceStart, work: text.utf8.count) }
-+        return (0..<loom_text_breaks(plain(text))).map { Int(loom_text_break($0)) }
-+    }
-@@ -162 +166,3 @@
--    private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
-+    private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
++        defer { PostTrace.placed.record(traceStart, work: placed.block.lines) }
+@@ -1761 +1773,3 @@
+-    private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Canvas, CGRect) -> Void) {
++    private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Canvas, CGRect) -> Void) {
 +        let traceStart = ThreadClock.now
-+        defer { PostTrace.shape.record(traceStart, work: key.text.utf8.count) }
++        defer { PostTrace.attachments.record(traceStart, work: placed.content.marks.count) }
+@@ -1772 +1786,3 @@
+-    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
++    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.spoilers.record(traceStart) }
+@@ -1823 +1839,3 @@
+-    func image(_ e: Element, _ face: ShownContent.Face, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double? = nil, first: FirstPicture.Request? = nil) {
++    func image(_ e: Element, _ face: ShownContent.Face, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double? = nil, first: FirstPicture.Request? = nil) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.image.record(traceStart) }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Look.swift b/Devkit/desktop/Sources/LoomDesktop/Look.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/Look.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Look.swift
+@@ -166 +166,3 @@
+-    func text(_ e: Element, _ type: Typesetter, width: CGFloat, ink: Ink? = nil, isGone: Bool = false) -> Text {
++    func text(_ e: Element, _ type: Typesetter, width: CGFloat, ink: Ink? = nil, isGone: Bool = false) -> Text {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.resolved.record(traceStart) }
 diff --git a/Devkit/desktop/Sources/LoomDesktop/Canvas.swift b/Devkit/desktop/Sources/LoomDesktop/Canvas.swift
 --- a/Devkit/desktop/Sources/LoomDesktop/Canvas.swift
 +++ b/Devkit/desktop/Sources/LoomDesktop/Canvas.swift
-@@ -574 +574,3 @@
+@@ -351 +351,3 @@
+-    func backgrounds(of placed: Typesetter.Placed) {
++    func backgrounds(of placed: Typesetter.Placed) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.backgrounds.record(traceStart, work: placed.content.backgrounds.count) }
+@@ -398 +400,3 @@
+-    private func fill(block rects: [CGRect], _ ink: Ink) {
++    private func fill(block rects: [CGRect], _ ink: Ink) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.blocks.record(traceStart, work: rects.count) }
+@@ -574 +578,3 @@
 -    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil, lines: Range<Int>? = nil) {
 +    func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil, lines: Range<Int>? = nil) {
 +        let traceStart = ThreadClock.now
 +        defer { PostTrace.drawn.record(traceStart, work: lines?.count ?? block.lines) }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/TextSelection.swift b/Devkit/desktop/Sources/LoomDesktop/TextSelection.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/TextSelection.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/TextSelection.swift
+@@ -116 +116,3 @@
+-        var backgrounds: [(figure: LoomBackgroundFigure, color: Ink)] {
++        var backgrounds: [(figure: LoomBackgroundFigure, color: Ink)] {
++            let traceStart = ThreadClock.now
++            defer { PostTrace.figures.record(traceStart, work: content.backgrounds.count) }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/RowReplay.swift b/Devkit/desktop/Sources/LoomDesktop/RowReplay.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/RowReplay.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/RowReplay.swift
+@@ -67 +67,3 @@
+-    func row(_ e: Element) -> RowRecording? {
++    func row(_ e: Element) -> RowRecording? {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.row.record(traceStart) }
+@@ -126 +128,3 @@
+-    func replay(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area) -> Bool {
++    func replay(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area) -> Bool {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.replay.record(traceStart) }
+@@ -161 +165,3 @@
+-    func record(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area, _ paint: () -> Void) {
++    func record(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area, _ paint: () -> Void) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.record.record(traceStart) }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Quotes.swift b/Devkit/desktop/Sources/LoomDesktop/Quotes.swift
+--- a/Devkit/desktop/Sources/LoomDesktop/Quotes.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Quotes.swift
+@@ -113 +113,3 @@
+-    func quotes(_ placed: Typesetter.Placed, _ c: Canvas) {
++    func quotes(_ placed: Typesetter.Placed, _ c: Canvas) {
++        let traceStart = ThreadClock.now
++        defer { PostTrace.quotes.record(traceStart) }
