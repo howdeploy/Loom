@@ -1,0 +1,48 @@
+name: Compare the Windows documentation test with the unmodified Loom commit
+on:
+  push:
+    branches: [checks/large-png]
+    paths: [.github/workflows/windows-doc-check.yml]
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      BASE: 47a9677118e3fc0738b53d02ff7cc1a5543749fd
+      PRODUCT: 20fcd446c369d403cad96c9f14a1771d47ebccab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 36
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Confirm Swift sources, documentation and tests are the same
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$BASE" "$PRODUCT" -- Tests Sources docs Package.swift Package.resolved .github
+          git switch --detach "$BASE"
+          git rev-parse HEAD
+          swift --version
+          git ls-files --eol Sources/LoomCompiler/Docs/ docs/ | head -10 || true
+      - name: Run the same Swift test against the unmodified commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/base.log"
+          if MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608 --filter DocsExampleTests.testEveryLoomExampleOfTheDocumentationCompiles 2>&1 | tee "$log" | tail -24; then
+            grep -F 'Executed 1 test' "$log"
+            echo "Documentation passed on the base commit"
+          else
+            grep -F 'DocsExampleTests.swift:127: error:' "$log"
+            grep -F 'DocsExampleTests.swift:128: error:' "$log"
+            grep -F '2 failures (0 unexpected)' "$log"
+            echo "The same two assertions fail on the base commit"
+          fi
