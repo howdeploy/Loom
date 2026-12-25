@@ -1,0 +1,65 @@
+name: Check instruction measurement for stock LoomDesktop
+on:
+  push:
+    branches: [checks/desktop-long-posts]
+    paths: [.github/workflows/desktop-counters.yml]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  trace:
+    if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      BASE: 9e231c9b613f2d94e793bab908939094f8bfdc8e
+      LOOM_BENCH: '1'
+      LOOM_HOST_AVX2: '0'
+      GPUI_RENDERER: cpu
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Set up the Linux desktop dependencies
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$BASE" -- Sources Tests Benchmarks Devkit tools
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-x11 ffmpeg libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xauth xdotool xvfb fonts-dejavu-core fonts-noto-color-emoji valgrind binutils
+      - uses: actions/download-artifact@v4
+        with:
+          name: reference-linux
+          path: ${{ runner.temp }}/reference
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51698759715
+      - name: Inspect the runner counters and stock executable
+        run: |
+          set -euo pipefail
+          cat /proc/sys/kernel/perf_event_paranoid
+          perf stat -e instructions:u true || true
+          sudo perf stat -e instructions:u true || true
+          valgrind --version
+          tar -xzf "$RUNNER_TEMP/reference/LoomDesktop.tar.gz" -C "$RUNNER_TEMP/reference"
+          cd "$RUNNER_TEMP/reference/LoomDesktop"
+          sha256sum LoomDesktop libloom_gpui.so
+          nm LoomDesktop | grep -E '5BenchC(4tick|5frame|8measured)' | head -15 || true
+      - name: Smoke test the full host under Callgrind
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/reference/LoomDesktop"
+          rc=0
+          timeout 300s xvfb-run -a -s '-screen 0 1920x1440x24' dbus-run-session -- valgrind --aspace-minaddr=0x100000000 --tool=callgrind --callgrind-out-file="$RUNNER_TEMP/test.ir" ./LoomDesktop --bench chat-rich-text --frames 12 --json "$RUNNER_TEMP/result.json" 2>&1 | tee "$RUNNER_TEMP/trace.log" | tail -28 || rc=$?
+          if [[ -s "$RUNNER_TEMP/test.ir" ]]; then
+            grep -E '^(events|summary|totals):' "$RUNNER_TEMP/test.ir" | tail -6 || true
+            callgrind_annotate --auto=no --inclusive=no "$RUNNER_TEMP/test.ir" | head -42 | cut -c1-160 || true
+          fi
+          if [[ -s "$RUNNER_TEMP/result.json" ]]; then
+            jq '{frames, painted, window, graphics}' "$RUNNER_TEMP/result.json"
+          fi
+          if [[ "$rc" != 0 ]]; then
+            grep -E 'error|unrecogn|unsupported|fatal|assert|Unhandled|abort|failed|loading' "$RUNNER_TEMP/trace.log" | head -22 | cut -c1-200 || true
+          fi
+          exit "$rc"
