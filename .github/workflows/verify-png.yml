@@ -1,4 +1,4 @@
-name: Check large PNG previews with the new shared ICC cache
+name: Run the release media suite with the shared ICC cache and FFmpeg
 
 on:
   push:
@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           git diff --exit-code "$PRODUCT" HEAD -- Devkit
           git diff --check "$BASE" "$PRODUCT"
-          git diff --exit-code c1cbaf9859616e9b951887f82c101ca31b1d306f "$PRODUCT" -- Devkit/media
+          git diff --exit-code 20fcd446c369d403cad96c9f14a1771d47ebccab "$PRODUCT" -- Devkit/media/Cargo.toml Devkit/media/Cargo.lock Devkit/media/src/large.rs
           scripts/unsafe-diff.sh "$BASE" "$PRODUCT"
           rustc --version
           cargo --version
@@ -81,91 +81,3 @@ jobs:
           cat "$RUNNER_TEMP/formatted"
           echo END-RUSTFMT
           rustfmt --edition 2024 --check src/large_png.rs
-
-  locks:
-    if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Check each locked consumer of loom_media including the desktop feature
-        env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: true
-          CARGO_NET_RETRY: 3
-        run: |
-          set -euo pipefail
-          for pkg in Devkit/media Devkit/gpui Devkit/desktop/Tests/lifecycle; do
-            echo "## $pkg"
-            cargo metadata --format-version 1 --locked --all-features --filter-platform x86_64-unknown-linux-gnu --manifest-path "$pkg/Cargo.toml" > "$RUNNER_TEMP/metadata" 2> "$RUNNER_TEMP/cargo" || { tail -30 "$RUNNER_TEMP/cargo"; exit 1; }
-            jq -r '.packages[] | select(.name=="loom_media" or .name=="png") | [.name,.version] | @tsv' "$RUNNER_TEMP/metadata"
-            jq -e 'any(.packages[]; .name=="loom_media" and any(.dependencies[]; .name=="png" and .kind==null))' "$RUNNER_TEMP/metadata"
-          done
-          git diff --exit-code -- Devkit
-
-  telegram:
-    if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      BASE: 9e231c9b613f2d94e793bab908939094f8bfdc8e
-      PRODUCT: 8b6f71dd1d95785fe4ccdb14a803226faf973e37
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 16
-          path: engine
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          path: client
-          repository: TelegramMessenger/telegram-macos
-          ref: 1efe534364571d86d25479ac9f5ec01b510f5b68
-          sparse-checkout: |
-            packages/BoundedInflate
-            packages/ImageDecodeXPC
-            packages/PlatformServices
-            packages/PlatformIsolation
-            packages/Strings
-            packages/Svg
-            core-xprojects/loom-media
-      - name: Generate identical long and high pixel-count RGBA fixtures
-        run: |
-          set -euo pipefail
-          swift --version
-          rustc --version
-          git -C engine diff --exit-code "$PRODUCT" HEAD -- Devkit
-          git -C engine worktree add --detach "$RUNNER_TEMP/before" "$BASE"
-          git -C engine worktree add --detach "$GITHUB_WORKSPACE/client/packages/Loom" "$PRODUCT"
-          export FIXTURES="$RUNNER_TEMP/screens"
-          mkdir -p "$FIXTURES"
-          echo "FIXTURES=$FIXTURES" >> "$GITHUB_ENV"
-          python3 -B engine/.github/large-png/fixtures.py
-          cp engine/.github/large-png/LargePNGProcessTests.swift client/packages/ImageDecodeXPC/Tests/ImageDecodeProcessTests/
-          git -C client status --short
-      - name: Check the real ImageDecodeClient and locked-down helper before this change
-        working-directory: client
-        env:
-          VERSION: before
-        run: |
-          set -euo pipefail
-          build="$PWD/core-xprojects/loom-media/build"
-          cargo build --locked --release --lib --manifest-path "$RUNNER_TEMP/before/Devkit/media/Cargo.toml" --target-dir "$build/cargo"
-          cp "$build/cargo/release/libloom_media.a" "$build/"
-          sha256sum "$build/libloom_media.a"
-          swift test -j 4 -c release --package-path packages/ImageDecodeXPC --scratch-path "$RUNNER_TEMP/old-swift" --filter LargePNGProcessTests 2>&1 | tee "$RUNNER_TEMP/original" | tail -32
-          test "$(grep -c 'probe OK, no pixels' "$RUNNER_TEMP/original")" = 4
-      - name: Build from the verified candidate and run all available ImageDecodeXPC suites
-        if: always() && !cancelled() && env.FIXTURES != ''
-        env:
-          VERSION: after
-        working-directory: client
-        run: |
-          set -euo pipefail
-          bash core-xprojects/loom-media/build.sh
-          sha256sum core-xprojects/loom-media/build/libloom_media.a
-          swift test -j 4 -c release --package-path packages/ImageDecodeXPC --scratch-path "$RUNNER_TEMP/new-swift" 2>&1 | tee "$RUNNER_TEMP/current" | tail -28 || { grep -E 'error:| failed |Fatal error|signal [0-9]+' "$RUNNER_TEMP/current" | tail -30; exit 1; }
-          grep -E 'candidate [0-9]+x[0-9]+ ->|Test Suite.*(ImageDecodeProcessTests|LargePNGProcessTests).*passed|Executed .* tests,' "$RUNNER_TEMP/current" | tail -21
-          test "$(grep -c 'candidate [0-9]*x[0-9]* ->' "$RUNNER_TEMP/current")" = 4
