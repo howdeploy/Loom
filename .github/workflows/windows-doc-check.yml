@@ -1,4 +1,4 @@
-name: Compare the Windows documentation test with the unmodified Loom commit
+name: Compare Windows Swift checks with the unmodified Loom commit
 on:
   push:
     branches: [checks/large-png]
@@ -10,10 +10,10 @@ jobs:
   docs:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 55
     env:
-      BASE: 47a9677118e3fc0738b53d02ff7cc1a5543749fd
-      PRODUCT: 20fcd446c369d403cad96c9f14a1771d47ebccab
+      BASE: 9e231c9b613f2d94e793bab908939094f8bfdc8e
+      PRODUCT: 8b6f71dd1d95785fe4ccdb14a803226faf973e37
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -46,3 +46,16 @@ jobs:
             grep -F '2 failures (0 unexpected)' "$log"
             echo "The same two assertions fail on the base commit"
           fi
+      - name: Compare host layer timing on the same base
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            log="$RUNNER_TEMP/host-$i.log"
+            if MSYS2_ARG_CONV_EXCL=/STACK: swift test --skip-build -Xlinker /STACK:8388608 --filter HostDeliveryTests 2>&1 | tee "$log" | tail -15; then
+              grep 'testALayerMovesWhileItSlidesButNotWhileItFades.* passed' "$log"
+            else
+              grep -F 'HostDeliveryTests.swift:168: error:' "$log"
+              grep -E 'with 1 failure(s)? \(0 unexpected\)' "$log"
+            fi
+          done
