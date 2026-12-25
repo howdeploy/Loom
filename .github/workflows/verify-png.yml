@@ -1,4 +1,4 @@
-name: Run the release media suite and ABI on macOS Intel
+name: Run the release media suite and ABI on macOS 26 Intel
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   media:
     if: github.repository == 'howdeploy/Loom' && github.actor == 'howdeploy'
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
       BASE: 47a9677118e3fc0738b53d02ff7cc1a5543749fd
